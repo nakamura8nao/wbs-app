@@ -144,15 +144,21 @@ export function todayJst(now: Date = new Date()): string {
   return new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-// 予定の行に出す担当者。「ディレクター名/エンジニア名」。片方だけ未設定なら — を入れ、両方未設定なら出さない
-export function weekPlanPeople(it: Pick<WeekPlanItem, "director" | "engineer">): string | null {
-  if (!it.director && !it.engineer) return null;
-  return `${it.director ?? "—"}/${it.engineer ?? "—"}`;
-}
-
 // 予定が済んだかどうか。完了予定＝ステータスが完了、要求定義完了予定＝要求定義より先へ進んだ。
 // 画面でステータスを変えた直後の付け直しにも使う
 export type WeekPlanKind = "release" | "requirement";
+
+// 予定の行に出す担当者。
+//   完了予定        : 「ディレクター名/エンジニア名」。片方だけ未設定なら — を入れ、両方未設定なら出さない
+//   要求定義完了予定: ディレクター名だけ
+export function weekPlanPeople(
+  it: Pick<WeekPlanItem, "director" | "engineer">,
+  kind: WeekPlanKind
+): string | null {
+  if (kind === "requirement") return it.director;
+  if (!it.director && !it.engineer) return null;
+  return `${it.director ?? "—"}/${it.engineer ?? "—"}`;
+}
 
 export function isWeekPlanDone(kind: WeekPlanKind, status: string): boolean {
   return kind === "release" ? status === "完了" : isPastRequirement(status);

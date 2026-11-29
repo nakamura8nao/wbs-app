@@ -349,6 +349,7 @@ function StatusMenu({
 // ある週の予定の1かたまり（完了予定 / 要求定義完了予定）。済んだ施策は「済」を付けて薄くする
 function WeekPlanList({
   week,
+  kind,
   title,
   dateLabel,
   items,
@@ -358,6 +359,7 @@ function WeekPlanList({
   onStatusChange,
 }: {
   week: string; // 今週 / 先週 / 来週
+  kind: WeekPlanKind; // 担当者の出し方が変わる（完了予定＝ディレクター/エンジニア、要求定義＝ディレクターのみ）
   title: string;
   dateLabel: string;
   items: WeekPlanItem[];
@@ -396,8 +398,10 @@ function WeekPlanList({
                   {it.title}
                   {it.tentative && <span className="ml-1 text-[11px] text-black/40">（仮）</span>}
                 </Link>
-                {weekPlanPeople(it) && (
-                  <span className="shrink-0 text-[11px] text-black/45" title="ディレクター/エンジニア">{weekPlanPeople(it)}</span>
+                {weekPlanPeople(it, kind) && (
+                  <span className="shrink-0 text-[11px] text-black/45" title={kind === "release" ? "ディレクター/エンジニア" : "ディレクター"}>
+                    {weekPlanPeople(it, kind)}
+                  </span>
                 )}
                 <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
                   {placementShortLabel(it.placement)}
@@ -671,8 +675,8 @@ export function TrendsView({
                 {note && <span className="text-[11px] text-black/40">{note}</span>}
               </div>
               <div className="flex flex-col divide-y divide-black/5 lg:flex-row lg:divide-x lg:divide-y-0">
-                <WeekPlanList week={label} title="完了予定" dateLabel="公開目安" items={weekItems(plan.release, "release")} today={plan.today} accentClass="text-sky-700" savingIds={savingIds} onStatusChange={changeStatus} />
-                <WeekPlanList week={label} title="要求定義完了予定" dateLabel="要求定義期日" items={weekItems(plan.requirement, "requirement")} today={plan.today} accentClass="text-amber-700" savingIds={savingIds} onStatusChange={changeStatus} />
+                <WeekPlanList week={label} kind="release" title="完了予定" dateLabel="公開目安" items={weekItems(plan.release, "release")} today={plan.today} accentClass="text-sky-700" savingIds={savingIds} onStatusChange={changeStatus} />
+                <WeekPlanList week={label} kind="requirement" title="要求定義完了予定" dateLabel="要求定義期日" items={weekItems(plan.requirement, "requirement")} today={plan.today} accentClass="text-amber-700" savingIds={savingIds} onStatusChange={changeStatus} />
               </div>
             </div>
           ))}
