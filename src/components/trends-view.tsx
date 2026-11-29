@@ -3,10 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, Loader2, RefreshCw, TrendingUp } from "lucide-react";
+import { Menu } from "@base-ui/react/menu";
 import { cn } from "@/lib/utils";
+import { createClient } from "@/lib/supabase/client";
 import { STATS_SCOPES, type IncreaseKind, type StatsScope } from "@/lib/daily-stats";
 import { groupByWeek, weekLabel } from "@/lib/weeks";
 import {
+  isWeekPlanDone,
   TABLE_PAGE_DAYS,
   type TrendMetric,
   type TrendRow,
@@ -14,8 +17,9 @@ import {
   type TrendsPageResponse,
   type WeekPlans,
   type WeekPlanItem,
+  type WeekPlanKind,
 } from "@/lib/trends";
-import { placementShortLabel } from "@/lib/constants";
+import { AB_STATUS_OPTIONS, STATUS_OPTIONS, placementShortLabel } from "@/lib/constants";
 import { ScopeToggle } from "@/components/scope-toggle";
 import { getHolidayName } from "@/lib/holidays";
 
@@ -285,6 +289,62 @@ function DeltaCell({ m, pick, tone }: { m: TrendMetric | null; pick: "published"
   );
 }
 
+// 予定の行のステータス。押すと選択肢が開き、選ぶとその場で施策のステータスを書き換える
+function StatusMenu({
+  status,
+  options,
+  saving,
+  onChange,
+  className,
+  children,
+}: {
+  status: string;
+  options: readonly string[];
+  saving: boolean;
+  onChange: (status: string) => void;
+  className: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Menu.Root modal={false}>
+      <Menu.Trigger
+        disabled={saving}
+        title="ステータスを変更"
+        className={cn(
+          "inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] outline-none transition-opacity hover:opacity-75 focus-visible:ring-1 focus-visible:ring-sky-400 disabled:cursor-default disabled:opacity-50",
+          className
+        )}
+      >
+        {children}
+        {saving ? <Loader2 size={10} className="animate-spin" /> : <ChevronDown size={10} />}
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner side="bottom" align="end" sideOffset={4} className="z-[60]">
+          <Menu.Popup
+            className="min-w-[120px] overflow-y-auto overscroll-contain rounded-lg bg-white py-1 shadow-lg ring-1 ring-black/10"
+            style={{ maxHeight: "min(24rem, var(--available-height))" }}
+          >
+            {options.map((opt) => (
+              <Menu.Item
+                key={opt}
+                className={cn(
+                  "cursor-default select-none px-3 py-1.5 text-xs text-slate-700 outline-none data-highlighted:bg-gray-100 data-highlighted:text-slate-900",
+                  opt === status && "bg-gray-50 font-semibold"
+                )}
+                onClick={() => {
+                  if (opt !== status) onChange(opt);
+                }}
+              >
+                {opt}
+              </Menu.Item>
+            ))}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
 // ある週の予定の1かたまり（完了予定 / 要求定義完了予定）。済んだ施策は「済」を付けて薄くする
 function WeekPlanList({
   week,
@@ -293,6 +353,8 @@ function WeekPlanList({
   items,
   today,
   accentClass,
+  savingIds,
+  onStatusChange,
 }: {
   week: string; // 今週 / 先週 / 来週
   title: string;
@@ -300,6 +362,8 @@ function WeekPlanList({
   items: WeekPlanItem[];
   today: string;
   accentClass: string;
+  savingIds: ReadonlySet<string>;
+  onStatusChange: (id: string, status: string) => void;
 }) {
   const doneCount = items.filter((it) => it.done).length;
   return (
@@ -335,14 +399,15 @@ function WeekPlanList({
                 <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
                   {placementShortLabel(it.placement)}
                 </span>
-                <span
-                  className={cn(
-                    "shrink-0 rounded px-1.5 py-0.5 text-[10px]",
-                    it.done ? "bg-emerald-50 text-emerald-700" : overdue ? "bg-rose-50 text-rose-600" : "bg-slate-100 text-slate-600"
-                  )}
+                <StatusMenu
+                  status={it.status}
+                  options={it.placement === "ab" ? AB_STATUS_OPTIONS : STATUS_OPTIONS}
+                  saving={savingIds.has(it.id)}
+                  onChange={(v) => onStatusChange(it.id, v)}
+                  className={it.done ? "bg-emerald-50 text-emerald-700" : overdue ? "bg-rose-50 text-rose-600" : "bg-slate-100 text-slate-600"}
                 >
                   {it.done ? `済・${it.status}` : it.status}
-                </span>
+                </StatusMenu>
               </li>
             );
           })}
@@ -446,10 +511,34 @@ export function TrendsView({
   // 表は新しい日が上
   const desc = useMemo(() => [...(tableRowsByScope[scope] ?? [])].reverse(), [tableRowsByScope, scope]);
   const weeks = useMemo(() => toWeeks(rows), [rows]);
+  // 予定の表の中で変えたステータス。読み込み時の値に上書きして見せる（同じ施策が複数の枠に出ても揃う）
+  const [statusOverrides, setStatusOverrides] = useState<Record<string, string>>({});
+  const [savingIds, setSavingIds] = useState<ReadonlySet<string>>(new Set());
+  const changeStatus = async (id: string, status: string) => {
+    setSavingIds((prev) => new Set(prev).add(id));
+    const { error } = await createClient().from("projects").update({ status } as never).eq("id", id);
+    setSavingIds((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
+    if (error) {
+      console.error("ステータスの更新に失敗", { id, status, error });
+      alert(`保存できませんでした: ${error.message}`);
+      return;
+    }
+    setStatusOverrides((prev) => ({ ...prev, [id]: status }));
+  };
   // 週の予定も上のトグル（全体／投資／改善／プチ改善）で絞る。今週の下に先週・来週を並べる
-  const inScope = (it: WeekPlanItem) => scope === "all" || it.placement === scope;
+  const weekItems = (items: WeekPlanItem[], kind: WeekPlanKind) =>
+    items
+      .filter((it) => scope === "all" || it.placement === scope)
+      .map((it) => {
+        const status = statusOverrides[it.id];
+        return status === undefined ? it : { ...it, status, done: isWeekPlanDone(kind, status) };
+      });
   const weekSections = [
-    { label: "今週", plan: weekPlans.current, note: "今の施策の日付で出す（毎朝の集計ではなく開いた時点）。赤は日付を過ぎて未済" },
+    { label: "今週", plan: weekPlans.current, note: "今の施策の日付で出す（毎朝の集計ではなく開いた時点）。赤は日付を過ぎて未済。ステータスは押して変更できる" },
     { label: "先週", plan: weekPlans.prev, note: "赤は済んでいないまま週を越したもの" },
     { label: "来週", plan: weekPlans.next, note: "" },
   ];
@@ -579,8 +668,8 @@ export function TrendsView({
                 {note && <span className="text-[11px] text-black/40">{note}</span>}
               </div>
               <div className="flex flex-col divide-y divide-black/5 lg:flex-row lg:divide-x lg:divide-y-0">
-                <WeekPlanList week={label} title="完了予定" dateLabel="公開目安" items={plan.release.filter(inScope)} today={plan.today} accentClass="text-sky-700" />
-                <WeekPlanList week={label} title="要求定義完了予定" dateLabel="要求定義期日" items={plan.requirement.filter(inScope)} today={plan.today} accentClass="text-amber-700" />
+                <WeekPlanList week={label} title="完了予定" dateLabel="公開目安" items={weekItems(plan.release, "release")} today={plan.today} accentClass="text-sky-700" savingIds={savingIds} onStatusChange={changeStatus} />
+                <WeekPlanList week={label} title="要求定義完了予定" dateLabel="要求定義期日" items={weekItems(plan.requirement, "requirement")} today={plan.today} accentClass="text-amber-700" savingIds={savingIds} onStatusChange={changeStatus} />
               </div>
             </div>
           ))}

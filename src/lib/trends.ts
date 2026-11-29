@@ -142,6 +142,14 @@ export function todayJst(now: Date = new Date()): string {
   return new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+// 予定が済んだかどうか。完了予定＝ステータスが完了、要求定義完了予定＝要求定義より先へ進んだ。
+// 画面でステータスを変えた直後の付け直しにも使う
+export type WeekPlanKind = "release" | "requirement";
+
+export function isWeekPlanDone(kind: WeekPlanKind, status: string): boolean {
+  return kind === "release" ? status === "完了" : isPastRequirement(status);
+}
+
 // weekOffset: 0＝今週、-1＝先週、1＝来週
 export function buildWeekPlan(projects: WeekPlanSource[], today: string, weekOffset = 0): WeekPlan {
   const weekStart = addDays(weekStartOf(today), weekOffset * 7);
@@ -169,11 +177,11 @@ export function buildWeekPlan(projects: WeekPlanSource[], today: string, weekOff
     weekEnd,
     release: projects
       .filter((p) => inWeek(p.target_date))
-      .map((p) => item(p, p.target_date!, p.target_date_tentative, p.status === "完了"))
+      .map((p) => item(p, p.target_date!, p.target_date_tentative, isWeekPlanDone("release", p.status)))
       .sort(byDate),
     requirement: projects
       .filter((p) => inWeek(p.requirement_due_date))
-      .map((p) => item(p, p.requirement_due_date!, false, isPastRequirement(p.status)))
+      .map((p) => item(p, p.requirement_due_date!, false, isWeekPlanDone("requirement", p.status)))
       .sort(byDate),
   };
 }
