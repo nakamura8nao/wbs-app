@@ -16,6 +16,7 @@ export function SnapshotList({ initialSnapshots }: { initialSnapshots: SnapshotM
   const [snapshots, setSnapshots] = useState(initialSnapshots);
   const [taking, setTaking] = useState(false);
   const [label, setLabel] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const router = useRouter();
   const supabase = createClient();
 
@@ -27,46 +28,27 @@ export function SnapshotList({ initialSnapshots }: { initialSnapshots: SnapshotM
     if (data) setSnapshots(data);
   };
 
+  // 保存と同時に推移（日次集計）の今日の行も更新する。集計は service_role でしか書けないのでサーバー側で行う
   const takeSnapshot = async () => {
     setTaking(true);
-
-    // 全施策 + フェーズを取得
-    const { data: projects } = await supabase
-      .from("projects")
-      .select(`
-        *,
-        director:members!projects_director_id_fkey(id, display_name, role),
-        engineer:members!projects_engineer_id_fkey(id, display_name, role),
-        designer:members!projects_designer_id_fkey(id, display_name, role)
-      `)
-      .order("priority", { ascending: true });
-
-    const { data: phases } = await supabase
-      .from("phases")
-      .select(`
-        *,
-        assignee:members!phases_assignee_id_fkey(id, display_name, role),
-        dependencies:phase_dependencies!phase_dependencies_phase_id_fkey(depends_on_phase_id)
-      `)
-      .order("sort_order", { ascending: true });
-
-    const snapshotData = (projects ?? []).map((proj: any) => ({
-      ...proj,
-      phases: (phases ?? []).filter((ph: any) => ph.project_id === proj.id),
-    }));
-
-    const today = new Date();
-    const dateStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-
-    await supabase.from("snapshots").insert({
-      snapshot_date: dateStr,
-      label: label.trim() || `${dateStr} スナップショット`,
-      data: snapshotData,
-    } as never);
-
-    setLabel("");
-    setTaking(false);
-    await reload();
+    setError(null);
+    try {
+      const res = await fetch("/api/trends/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: label.trim() }),
+      });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `スナップショットの取得に失敗しました（${res.status}）`);
+      }
+      setLabel("");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "スナップショットの取得に失敗しました");
+    } finally {
+      setTaking(false);
+      await reload();
+    }
   };
 
   const handleDelete = async (id: string) => {
@@ -80,6 +62,7 @@ export function SnapshotList({ initialSnapshots }: { initialSnapshots: SnapshotM
       <div className="mb-3 flex items-center justify-between">
         <h2 className="text-sm font-medium text-white">スナップショット</h2>
         <div className="flex items-center gap-2">
+          {error && <span className="text-xs text-rose-300">{error}</span>}
           <input
             value={label}
             onChange={(e) => setLabel(e.target.value)}
