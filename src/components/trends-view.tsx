@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, Loader2, TrendingUp } from "lucide-react";
+import { ChevronDown, Loader2, RefreshCw, TrendingUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { STATS_SCOPES, type IncreaseKind, type StatsScope } from "@/lib/daily-stats";
 import { groupByWeek, weekLabel } from "@/lib/weeks";
@@ -403,6 +403,26 @@ export function TrendsView({
     }
   };
 
+  // 手動更新。今の状態でスナップショットを撮り、今日の行を作り直してから読み直す
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
+  const refreshNow = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setRefreshError(null);
+    try {
+      const res = await fetch("/api/trends/refresh", { method: "POST" });
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        throw new Error(body?.error ?? `更新に失敗しました（${res.status}）`);
+      }
+      window.location.reload();
+    } catch (e) {
+      setRefreshError(e instanceof Error ? e.message : "更新に失敗しました");
+      setRefreshing(false);
+    }
+  };
+
   // 現在値と直近1か月（最新日の1か月前の翌日〜最新日）の完了数
   const summary = useMemo(() => {
     const latest = rows[rows.length - 1];
@@ -441,9 +461,19 @@ export function TrendsView({
         <div className="flex items-center gap-2">
           <TrendingUp size={16} className="text-sky-400" />
           <h2 className="text-sm font-medium text-white">推移</h2>
-          <span className="text-xs text-white/40">毎朝のスナップショット時点の件数と、前日からの完了・増加</span>
+          <span className="text-xs text-white/40">毎朝 9 時（手動で更新した日はその時点）の件数と、前日からの完了・増加</span>
         </div>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          {refreshError && <span className="text-xs text-rose-300">{refreshError}</span>}
+          <button
+            onClick={refreshNow}
+            disabled={refreshing}
+            title="今の施策の状態でスナップショットを撮り、今日の行を更新する"
+            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-white/15 bg-white/10 px-2.5 text-xs text-white/80 transition-colors hover:bg-white/15 disabled:opacity-50"
+          >
+            {refreshing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
+            {refreshing ? "更新中..." : "今の状態で更新"}
+          </button>
           <ScopeToggle value={scope} onChange={setScope} />
         </div>
       </div>
