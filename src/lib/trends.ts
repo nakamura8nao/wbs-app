@@ -105,6 +105,7 @@ export type WeekPlanSource = {
   target_date_tentative: boolean;
   requirement_due_date: string | null;
   director?: { display_name: string } | { display_name: string }[] | null;
+  engineer?: { display_name: string } | { display_name: string }[] | null;
 };
 
 export type WeekPlanItem = {
@@ -115,6 +116,7 @@ export type WeekPlanItem = {
   status: string;
   placement: Placement;
   director: string | null;
+  engineer: string | null;
   done: boolean; // もう済んだ（完了 / 要求定義より先へ進んだ）
 };
 
@@ -142,6 +144,12 @@ export function todayJst(now: Date = new Date()): string {
   return new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
+// 予定の行に出す担当者。「ディレクター名/エンジニア名」。片方だけ未設定なら — を入れ、両方未設定なら出さない
+export function weekPlanPeople(it: Pick<WeekPlanItem, "director" | "engineer">): string | null {
+  if (!it.director && !it.engineer) return null;
+  return `${it.director ?? "—"}/${it.engineer ?? "—"}`;
+}
+
 // 予定が済んだかどうか。完了予定＝ステータスが完了、要求定義完了予定＝要求定義より先へ進んだ。
 // 画面でステータスを変えた直後の付け直しにも使う
 export type WeekPlanKind = "release" | "requirement";
@@ -157,6 +165,7 @@ export function buildWeekPlan(projects: WeekPlanSource[], today: string, weekOff
   const inWeek = (d: string | null): d is string => d !== null && d >= weekStart && d <= weekEnd;
   const item = (p: WeekPlanSource, date: string, tentative: boolean, done: boolean): WeekPlanItem => {
     const director = Array.isArray(p.director) ? p.director[0] : p.director;
+    const engineer = Array.isArray(p.engineer) ? p.engineer[0] : p.engineer;
     return {
       id: p.id,
       title: p.title,
@@ -165,6 +174,7 @@ export function buildWeekPlan(projects: WeekPlanSource[], today: string, weekOff
       status: p.status,
       placement: placementOf(p),
       director: director?.display_name ?? null,
+      engineer: engineer?.display_name ?? null,
       done,
     };
   };

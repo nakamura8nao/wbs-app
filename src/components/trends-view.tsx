@@ -11,6 +11,7 @@ import { groupByWeek, weekLabel } from "@/lib/weeks";
 import {
   isWeekPlanDone,
   TABLE_PAGE_DAYS,
+  weekPlanPeople,
   type TrendMetric,
   type TrendRow,
   type TrendRowsByScope,
@@ -395,7 +396,9 @@ function WeekPlanList({
                   {it.title}
                   {it.tentative && <span className="ml-1 text-[11px] text-black/40">（仮）</span>}
                 </Link>
-                {it.director && <span className="shrink-0 text-[11px] text-black/45">{it.director}</span>}
+                {weekPlanPeople(it) && (
+                  <span className="shrink-0 text-[11px] text-black/45" title="ディレクター/エンジニア">{weekPlanPeople(it)}</span>
+                )}
                 <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
                   {placementShortLabel(it.placement)}
                 </span>
