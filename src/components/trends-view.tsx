@@ -6,11 +6,12 @@ import { ChevronDown, Loader2, RefreshCw, TrendingUp } from "lucide-react";
 import { Menu } from "@base-ui/react/menu";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
-import { STATS_SCOPES, type IncreaseKind, type StatsScope } from "@/lib/daily-stats";
+import { DAY_BOUNDARY_LABEL, STATS_SCOPES, type IncreaseKind, type StatsScope } from "@/lib/daily-stats";
 import { groupByWeek, weekLabel } from "@/lib/weeks";
 import {
   isWeekPlanDone,
   TABLE_PAGE_DAYS,
+  weekPlanPeople,
   type TrendMetric,
   type TrendRow,
   type TrendRowsByScope,
@@ -237,7 +238,7 @@ function SummaryCard({ label, value, accent, sub }: { label: string; value: stri
   );
 }
 
-// その日（朝 9 時〜翌朝 9 時）の数。集計の無い日は — を出す。
+// その日（10:30 の定期スナップショット〜翌日の定期）の数。集計の無い日は — を出す。
 // 1件以上あればホバー（キーボードではフォーカス）で、どの施策かを吹き出しで出す。
 function DeltaCell({ m, pick, tone }: { m: TrendMetric | null; pick: "published" | "increase"; tone: "good" | "bad" }) {
   if (!m || m.isBaseline) return <td className="px-3 py-2 text-right text-black/25">—</td>;
@@ -348,6 +349,7 @@ function StatusMenu({
 // ある週の予定の1かたまり（完了予定 / 要求定義完了予定）。済んだ施策は「済」を付けて薄くする
 function WeekPlanList({
   week,
+  kind,
   title,
   dateLabel,
   items,
@@ -357,6 +359,7 @@ function WeekPlanList({
   onStatusChange,
 }: {
   week: string; // 今週 / 先週 / 来週
+  kind: WeekPlanKind; // 担当者の出し方が変わる（完了予定＝ディレクター/エンジニア、要求定義＝ディレクターのみ）
   title: string;
   dateLabel: string;
   items: WeekPlanItem[];
@@ -395,7 +398,11 @@ function WeekPlanList({
                   {it.title}
                   {it.tentative && <span className="ml-1 text-[11px] text-black/40">（仮）</span>}
                 </Link>
-                {it.director && <span className="shrink-0 text-[11px] text-black/45">{it.director}</span>}
+                {weekPlanPeople(it, kind) && (
+                  <span className="shrink-0 text-[11px] text-black/45" title={kind === "release" ? "ディレクター/エンジニア" : "ディレクター"}>
+                    {weekPlanPeople(it, kind)}
+                  </span>
+                )}
                 <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
                   {placementShortLabel(it.placement)}
                 </span>
@@ -550,14 +557,14 @@ export function TrendsView({
         <div className="flex items-center gap-2">
           <TrendingUp size={16} className="text-sky-400" />
           <h2 className="text-sm font-medium text-white">推移</h2>
-          <span className="text-xs text-white/40">1 日は朝 9 時で区切る（9 時までの変更は前日分）。今日の行は 9 時からの途中経過</span>
+          <span className="text-xs text-white/40">1 日は毎朝 {DAY_BOUNDARY_LABEL} の定期記録で区切る（それまでの変更は前日分）。今日の行は途中経過</span>
         </div>
         <div className="ml-auto flex items-center gap-2">
           {refreshError && <span className="text-xs text-rose-300">{refreshError}</span>}
           <button
             onClick={refreshNow}
             disabled={refreshing}
-            title="今の施策の状態でスナップショットを撮り、今日の行（朝 9 時より前は前日の行）を更新する"
+            title="今の施策の状態でスナップショットを撮り、今日の行（朝の定期記録より前は前日の行）を更新する"
             className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-white/15 bg-white/10 px-2.5 text-xs text-white/80 transition-colors hover:bg-white/15 disabled:opacity-50"
           >
             {refreshing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
@@ -585,14 +592,14 @@ export function TrendsView({
           <div className="rounded-xl border border-black/5 bg-white p-4">
             <div className="mb-2 flex flex-wrap items-baseline gap-x-3 text-xs">
               <span className="font-medium text-black/60">未完了数の推移（週次・月曜始まり）</span>
-              <span className="text-[11px] text-black/40">各週の終わり（翌月曜の朝 9 時）時点の件数。最新の週は集計途中</span>
+              <span className="text-[11px] text-black/40">各週の終わり（翌月曜 {DAY_BOUNDARY_LABEL} の定期記録）時点の件数。最新の週は集計途中</span>
             </div>
             <RemainingChart weeks={weeks} />
           </div>
           <div className="rounded-xl border border-black/5 bg-white p-4">
             <div className="mb-2 flex flex-wrap items-baseline gap-x-3 text-xs">
               <span className="font-medium text-black/60">週別の完了数（月曜始まり）</span>
-              <span className="text-[11px] text-black/40">週内に完了した数の合計。月曜の朝 9 時までの完了は前の週に入る。最新の週は集計途中（薄い棒）</span>
+              <span className="text-[11px] text-black/40">週内に完了した数の合計。月曜 {DAY_BOUNDARY_LABEL} までの完了は前の週に入る。最新の週は集計途中（薄い棒）</span>
             </div>
             <CompletedChart weeks={weeks} />
           </div>
@@ -668,8 +675,8 @@ export function TrendsView({
                 {note && <span className="text-[11px] text-black/40">{note}</span>}
               </div>
               <div className="flex flex-col divide-y divide-black/5 lg:flex-row lg:divide-x lg:divide-y-0">
-                <WeekPlanList week={label} title="完了予定" dateLabel="公開目安" items={weekItems(plan.release, "release")} today={plan.today} accentClass="text-sky-700" savingIds={savingIds} onStatusChange={changeStatus} />
-                <WeekPlanList week={label} title="要求定義完了予定" dateLabel="要求定義期日" items={weekItems(plan.requirement, "requirement")} today={plan.today} accentClass="text-amber-700" savingIds={savingIds} onStatusChange={changeStatus} />
+                <WeekPlanList week={label} kind="release" title="完了予定" dateLabel="公開目安" items={weekItems(plan.release, "release")} today={plan.today} accentClass="text-sky-700" savingIds={savingIds} onStatusChange={changeStatus} />
+                <WeekPlanList week={label} kind="requirement" title="要求定義完了予定" dateLabel="要求定義期日" items={weekItems(plan.requirement, "requirement")} today={plan.today} accentClass="text-amber-700" savingIds={savingIds} onStatusChange={changeStatus} />
               </div>
             </div>
           ))}

@@ -47,7 +47,7 @@ export async function fetchWeekPlans(supabase: SupabaseClient): Promise<WeekPlan
   const { data } = await supabase
     .from("projects")
     .select(
-      "id, title, status, track, is_petit_improvement, is_ab_test, target_date, target_date_tentative, requirement_due_date, director:members!projects_director_id_fkey(display_name)"
+      "id, title, status, track, is_petit_improvement, is_ab_test, target_date, target_date_tentative, requirement_due_date, director:members!projects_director_id_fkey(display_name), engineer:members!projects_engineer_id_fkey(display_name)"
     )
     .or(
       `and(target_date.gte.${from},target_date.lte.${to}),and(requirement_due_date.gte.${from},requirement_due_date.lte.${to})`

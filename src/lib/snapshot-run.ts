@@ -4,7 +4,7 @@ import {
   computeDailyStats,
   conflictKeyOf,
   dayStatToRow,
-  statDateOf,
+  createStatDateAssigner,
   type RawSnapshot,
 } from "@/lib/daily-stats";
 
@@ -12,9 +12,9 @@ import {
 // 毎朝の cron（/api/snapshot）と、画面からの手動更新（/api/trends/refresh）の両方がこれを呼ぶ。
 // 集計テーブルは service_role でしか書けないので、supabase は service_role のクライアントを渡すこと。
 //
-// 1日は朝 9 時（日本時間）の定期スナップショットで区切る（詳しくは daily-stats.ts の「1日の区切り」）。
-// 同じ日に何度呼んでもよい。その日の行は「その日の最初のスナップショット → 最後に撮ったスナップショット」の差になり、
-// 翌朝 9 時の定期実行で「→ 翌朝の最初のスナップショット」の差として確定する。
+// 1日は毎朝 10:30（日本時間）の定期スナップショットで区切る（詳しくは daily-stats.ts の「1日の区切り」）。
+// 同じ日に何度呼んでもよい。その日の行は「その日の定期スナップショット → 最後に撮ったスナップショット」の差になり、
+// 翌日の定期実行で「→ 翌日の定期スナップショット」の差として確定する。
 
 export type SnapshotRunResult =
   | { ok: true; date: string }
@@ -71,7 +71,7 @@ export async function takeSnapshotAndUpdateStats(
       label: opts.label(dateStr),
       data: snapshotData,
     })
-    .select("id, snapshot_date, created_at")
+    .select("id, snapshot_date, created_at, label")
     .single();
   if (insertError || !inserted) {
     return { ok: false, error: `スナップショットの保存に失敗: ${insertError?.message ?? "行が返らない"}` };
@@ -79,29 +79,31 @@ export async function takeSnapshotAndUpdateStats(
   const current: RawSnapshot = {
     snapshot_date: inserted.snapshot_date,
     created_at: inserted.created_at,
+    label: inserted.label,
     data: snapshotData,
   };
-  const statDate = statDateOf(current); // いま撮ったものが入る日（朝 9 時より前なら前日）
 
   // 更新する行は2つ。
-  //   - statDate の行（途中経過）: その日の最初のスナップショット → いま
-  //   - その前の日の行（確定）   : 前の日の最初のスナップショット → statDate の最初のスナップショット
+  //   - いま撮ったものが入る日（statDate）の行（途中経過）: その日の定期スナップショット → いま
+  //   - その前の日の行（確定）                          : 前の日の定期 → statDate の定期
   // 必要なのは「statDate の最初」と「前の日の最初」の2件だけ。snapshots.data は重いので、
   // まず軽い列だけ見て2件を特定してから data を読む。
   const { data: metas, error: metaError } = await supabase
     .from("snapshots")
-    .select("id, snapshot_date, created_at")
+    .select("id, snapshot_date, created_at, label")
     .order("snapshot_date", { ascending: false })
     .order("created_at", { ascending: false })
     .limit(200);
   if (metaError) return { ok: false, error: `スナップショット一覧の取得に失敗: ${metaError.message}` };
 
-  type Meta = { id: string; snapshot_date: string; created_at: string };
-  const firstOf = new Map<string, Meta>(); // 日 → その日の最初のスナップショット
-  for (const m of (metas ?? []) as Meta[]) {
-    const d = statDateOf(m);
-    const cur = firstOf.get(d);
-    if (!cur || m.created_at < cur.created_at) firstOf.set(d, m);
+  type Meta = { id: string; snapshot_date: string; created_at: string; label: string | null };
+  const assign = createStatDateAssigner();
+  const firstOf = new Map<string, Meta>(); // 日 → その日の最初のスナップショット（1日の始まり）
+  let statDate = inserted.snapshot_date as string; // いま撮ったものが入る日（その日の定期より前なら前日）
+  for (const m of ((metas ?? []) as Meta[]).slice().reverse()) {
+    const d = assign(m);
+    if (!firstOf.has(d)) firstOf.set(d, m);
+    if (m.id === inserted.id) statDate = d;
   }
   const prevStatDate = [...firstOf.keys()].filter((d) => d < statDate).sort().pop();
   const needIds = [firstOf.get(statDate)?.id, prevStatDate ? firstOf.get(prevStatDate)?.id : undefined].filter(
@@ -112,7 +114,7 @@ export async function takeSnapshotAndUpdateStats(
   if (needIds.length > 0) {
     const { data, error } = await supabase
       .from("snapshots")
-      .select("snapshot_date, created_at, data")
+      .select("snapshot_date, created_at, label, data")
       .in("id", needIds);
     if (error) return { ok: false, error: `比較元のスナップショットの取得に失敗: ${error.message}` };
     olderSnaps = (data ?? []) as RawSnapshot[];

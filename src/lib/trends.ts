@@ -14,7 +14,7 @@ export const TABLE_PAGE_DAYS = 30;
 
 export type TrendMetric = {
   total: number; // その日終わりの未完了数
-  published: number; // その日（朝 9 時〜翌朝 9 時）に完了した数
+  published: number; // その日（定期スナップショット〜翌日の定期）に完了した数
   increase: number; // その日に増えた数
   isBaseline: boolean; // 旧集計の名残。今の集計では常に false
   publishedTitles: string[]; // 完了した施策名（ホバーで出す。軽い行では空）
@@ -105,6 +105,7 @@ export type WeekPlanSource = {
   target_date_tentative: boolean;
   requirement_due_date: string | null;
   director?: { display_name: string } | { display_name: string }[] | null;
+  engineer?: { display_name: string } | { display_name: string }[] | null;
 };
 
 export type WeekPlanItem = {
@@ -115,6 +116,7 @@ export type WeekPlanItem = {
   status: string;
   placement: Placement;
   director: string | null;
+  engineer: string | null;
   done: boolean; // もう済んだ（完了 / 要求定義より先へ進んだ）
 };
 
@@ -146,6 +148,18 @@ export function todayJst(now: Date = new Date()): string {
 // 画面でステータスを変えた直後の付け直しにも使う
 export type WeekPlanKind = "release" | "requirement";
 
+// 予定の行に出す担当者。
+//   完了予定        : 「ディレクター名/エンジニア名」。片方だけ未設定なら — を入れ、両方未設定なら出さない
+//   要求定義完了予定: ディレクター名だけ
+export function weekPlanPeople(
+  it: Pick<WeekPlanItem, "director" | "engineer">,
+  kind: WeekPlanKind
+): string | null {
+  if (kind === "requirement") return it.director;
+  if (!it.director && !it.engineer) return null;
+  return `${it.director ?? "—"}/${it.engineer ?? "—"}`;
+}
+
 export function isWeekPlanDone(kind: WeekPlanKind, status: string): boolean {
   return kind === "release" ? status === "完了" : isPastRequirement(status);
 }
@@ -157,6 +171,7 @@ export function buildWeekPlan(projects: WeekPlanSource[], today: string, weekOff
   const inWeek = (d: string | null): d is string => d !== null && d >= weekStart && d <= weekEnd;
   const item = (p: WeekPlanSource, date: string, tentative: boolean, done: boolean): WeekPlanItem => {
     const director = Array.isArray(p.director) ? p.director[0] : p.director;
+    const engineer = Array.isArray(p.engineer) ? p.engineer[0] : p.engineer;
     return {
       id: p.id,
       title: p.title,
@@ -165,6 +180,7 @@ export function buildWeekPlan(projects: WeekPlanSource[], today: string, weekOff
       status: p.status,
       placement: placementOf(p),
       director: director?.display_name ?? null,
+      engineer: engineer?.display_name ?? null,
       done,
     };
   };
