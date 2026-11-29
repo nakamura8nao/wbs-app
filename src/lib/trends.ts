@@ -90,7 +90,7 @@ export type TrendsPageResponse = {
   before: string;
 };
 
-// ── 今週の予定（表の下に出す一覧） ─────────────────────────────
+// ── 週の予定（表の下に 今週・先週・来週 の順で出す一覧） ─────────────────────────────
 // 完了予定＝公開目安が今週の施策、要求定義完了予定＝要求定義期日が今週の施策。
 // 済んだものも消さずに「済」を付けて残す（週の途中で、予定どおり進んだかを見るため）。
 
@@ -126,13 +126,25 @@ export type WeekPlan = {
   requirement: WeekPlanItem[]; // 今週の要求定義完了予定
 };
 
+// 先週・今週・来週の3週ぶん
+export type WeekPlans = { prev: WeekPlan; current: WeekPlan; next: WeekPlan };
+
+export function buildWeekPlans(projects: WeekPlanSource[], today: string): WeekPlans {
+  return {
+    prev: buildWeekPlan(projects, today, -1),
+    current: buildWeekPlan(projects, today, 0),
+    next: buildWeekPlan(projects, today, 1),
+  };
+}
+
 // 日本時間の今日（YYYY-MM-DD）
 export function todayJst(now: Date = new Date()): string {
   return new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-export function buildWeekPlan(projects: WeekPlanSource[], today: string): WeekPlan {
-  const weekStart = weekStartOf(today);
+// weekOffset: 0＝今週、-1＝先週、1＝来週
+export function buildWeekPlan(projects: WeekPlanSource[], today: string, weekOffset = 0): WeekPlan {
+  const weekStart = addDays(weekStartOf(today), weekOffset * 7);
   const weekEnd = addDays(weekStart, 6);
   const inWeek = (d: string | null): d is string => d !== null && d >= weekStart && d <= weekEnd;
   const item = (p: WeekPlanSource, date: string, tentative: boolean, done: boolean): WeekPlanItem => {

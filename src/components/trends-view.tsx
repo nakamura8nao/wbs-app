@@ -12,7 +12,7 @@ import {
   type TrendRow,
   type TrendRowsByScope,
   type TrendsPageResponse,
-  type WeekPlan,
+  type WeekPlans,
   type WeekPlanItem,
 } from "@/lib/trends";
 import { placementShortLabel } from "@/lib/constants";
@@ -285,14 +285,16 @@ function DeltaCell({ m, pick, tone }: { m: TrendMetric | null; pick: "published"
   );
 }
 
-// 今週の予定の1かたまり（完了予定 / 要求定義完了予定）。済んだ施策は「済」を付けて薄くする
+// ある週の予定の1かたまり（完了予定 / 要求定義完了予定）。済んだ施策は「済」を付けて薄くする
 function WeekPlanList({
+  week,
   title,
   dateLabel,
   items,
   today,
   accentClass,
 }: {
+  week: string; // 今週 / 先週 / 来週
   title: string;
   dateLabel: string;
   items: WeekPlanItem[];
@@ -303,14 +305,14 @@ function WeekPlanList({
   return (
     <div className="min-w-0 flex-1 p-4">
       <div className="mb-2 flex items-baseline gap-2 text-xs">
-        <span className={cn("font-medium", accentClass)}>{title}</span>
+        <span className={cn("font-medium", accentClass)}>{week}の{title}</span>
         <span className="tabular-nums text-black/50">
           {items.length}件{items.length > 0 && `（うち済 ${doneCount}）`}
         </span>
-        <span className="text-[11px] text-black/40">{dateLabel}が今週の施策</span>
+        <span className="text-[11px] text-black/40">{dateLabel}が{week}の施策</span>
       </div>
       {items.length === 0 ? (
-        <div className="py-3 text-xs text-black/35">今週の予定はありません</div>
+        <div className="py-3 text-xs text-black/35">{week}の予定はありません</div>
       ) : (
         <ul className="divide-y divide-black/5 text-sm">
           {items.map((it) => {
@@ -354,7 +356,7 @@ export function TrendsView({
   rowsByScope,
   initialTableRowsByScope,
   initialTableFrom,
-  weekPlan,
+  weekPlans,
 }: {
   // 数字だけの全期間（グラフ・サマリー用）
   rowsByScope: TrendRowsByScope;
@@ -363,7 +365,7 @@ export function TrendsView({
   // 表に読み込み済みの最古の日付（これより前が未読）。null は全期間読み込み済み
   initialTableFrom: string | null;
   // 今週（月〜日）に公開目安・要求定義期日がある施策。表の下に出す
-  weekPlan: WeekPlan;
+  weekPlans: WeekPlans;
 }) {
   const [scope, setScope] = useState<StatsScope>("all");
   const rows = useMemo(() => rowsByScope[scope] ?? [], [rowsByScope, scope]);
@@ -424,10 +426,13 @@ export function TrendsView({
   // 表は新しい日が上
   const desc = useMemo(() => [...(tableRowsByScope[scope] ?? [])].reverse(), [tableRowsByScope, scope]);
   const weeks = useMemo(() => toWeeks(rows), [rows]);
-  // 今週の予定も上のトグル（全体／投資／改善／プチ改善）で絞る
+  // 週の予定も上のトグル（全体／投資／改善／プチ改善）で絞る。今週の下に先週・来週を並べる
   const inScope = (it: WeekPlanItem) => scope === "all" || it.placement === scope;
-  const weekRelease = weekPlan.release.filter(inScope);
-  const weekRequirement = weekPlan.requirement.filter(inScope);
+  const weekSections = [
+    { label: "今週", plan: weekPlans.current, note: "今の施策の日付で出す（毎朝の集計ではなく開いた時点）。赤は日付を過ぎて未済" },
+    { label: "先週", plan: weekPlans.prev, note: "赤は済んでいないまま週を越したもの" },
+    { label: "来週", plan: weekPlans.next, note: "" },
+  ];
   const thead = "border-b border-black/5 text-left text-[11px] font-medium text-black/60";
 
   return (
@@ -535,18 +540,20 @@ export function TrendsView({
             )}
           </div>
 
-          <div className="rounded-xl border border-black/5 bg-white">
-            <div className="flex flex-wrap items-baseline gap-x-3 border-b border-black/5 px-4 py-2 text-xs">
-              <span className="font-medium text-black/60">
-                今週の予定（{mmdd(weekPlan.weekStart)}〜{mmdd(weekPlan.weekEnd)}・{scopeLabel}）
-              </span>
-              <span className="text-[11px] text-black/40">今の施策の日付で出す（毎朝の集計ではなく開いた時点）。赤は日付を過ぎて未済</span>
+          {weekSections.map(({ label, plan, note }) => (
+            <div key={label} className="rounded-xl border border-black/5 bg-white">
+              <div className="flex flex-wrap items-baseline gap-x-3 border-b border-black/5 px-4 py-2 text-xs">
+                <span className="font-medium text-black/60">
+                  {label}の予定（{mmdd(plan.weekStart)}〜{mmdd(plan.weekEnd)}・{scopeLabel}）
+                </span>
+                {note && <span className="text-[11px] text-black/40">{note}</span>}
+              </div>
+              <div className="flex flex-col divide-y divide-black/5 lg:flex-row lg:divide-x lg:divide-y-0">
+                <WeekPlanList week={label} title="完了予定" dateLabel="公開目安" items={plan.release.filter(inScope)} today={plan.today} accentClass="text-sky-700" />
+                <WeekPlanList week={label} title="要求定義完了予定" dateLabel="要求定義期日" items={plan.requirement.filter(inScope)} today={plan.today} accentClass="text-amber-700" />
+              </div>
             </div>
-            <div className="flex flex-col divide-y divide-black/5 lg:flex-row lg:divide-x lg:divide-y-0">
-              <WeekPlanList title="今週の完了予定" dateLabel="公開目安" items={weekRelease} today={weekPlan.today} accentClass="text-sky-700" />
-              <WeekPlanList title="今週の要求定義完了予定" dateLabel="要求定義期日" items={weekRequirement} today={weekPlan.today} accentClass="text-amber-700" />
-            </div>
-          </div>
+          ))}
 
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-white/50">
             <span>どの施策が増減したかの明細:</span>
