@@ -14,7 +14,7 @@ export const TABLE_PAGE_DAYS = 30;
 
 export type TrendMetric = {
   total: number; // その日終わりの未完了数
-  published: number; // その日（朝 9 時〜翌朝 9 時）に完了した数
+  published: number; // その日（定期スナップショット〜翌日の定期）に完了した数
   increase: number; // その日に増えた数
   isBaseline: boolean; // 旧集計の名残。今の集計では常に false
   publishedTitles: string[]; // 完了した施策名（ホバーで出す。軽い行では空）

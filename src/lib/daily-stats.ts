@@ -41,8 +41,8 @@ export type DecreaseItem = {
 export type StatusFlow = { increase: number; decrease: number };
 
 export type DayStat = {
-  date: string; // YYYY-MM-DD。朝 9 時〜翌朝 9 時を1日とする（statDateOf）
-  total: number; // その日終わり（翌朝 9 時。最新の日は最後のスナップショット時点）の残数
+  date: string; // YYYY-MM-DD。定期スナップショット（10:30）〜翌日の定期までを1日とする
+  total: number; // その日終わり（翌日の定期スナップショット。最新の日は最後のスナップショット時点）の残数
   // 残数のステータス別内訳（例: {"未着手": 5, "要求定義": 3, ...}）。合計は total に一致する。
   // どのステータスを表に出すかはビュー側で選ぶ（HIGHLIGHT_STATUSES）。
   statusCounts: Record<string, number>;
@@ -67,6 +67,7 @@ export type DayStat = {
 export type RawSnapshot = {
   snapshot_date: string;
   created_at: string;
+  label?: string | null; // 定期スナップショットの見分けに使う（「YYYY-MM-DD 定期」）
   data: unknown;
 };
 
@@ -233,28 +234,35 @@ function toProjectMap(data: unknown): Map<string, SnapProject> {
 }
 
 // ---- 1日の区切り ----
-// 1日は「朝 9 時（日本時間）の定期スナップショット」で区切る。
-//   - D 日の行 = D 日の最初のスナップショット（朝 9 時）から、次の日の最初のスナップショット（翌朝 9 時）までの変化
-//   - 朝 9 時より前に入れた変更は、前日の行に入る（月曜 9 時までの完了は前の週に入る）
-//   - 最新の日の行は途中経過。その日の最初から、その日の最後のスナップショットまでの変化（手動更新のたびに伸びる）
-const DAY_START_HOUR_JST = 9;
-const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+// 1日は「毎朝 10:30（日本時間）の定期スナップショット」で区切る。
+//   - D 日の行 = D 日の定期スナップショットから、次の日の定期スナップショットまでの変化
+//   - 定期スナップショットより前に入れた変更は、前日の行に入る（月曜 10:30 までの完了は前の週に入る）
+//   - 最新の日の行は途中経過。その日の定期から、その日の最後のスナップショットまでの変化（手動更新のたびに伸びる）
+// 区切りは時刻ではなく「定期スナップショットそのもの」で決める。定期実行は数分〜数十分ずれることがあり、
+// 実行時刻は途中で変わっている（2026-11 までは 9:00）ので、時計で切ると過去分や遅れた日がずれるため。
+export const DAY_BOUNDARY_LABEL = "10:30";
 
-function prevDate(date: string): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
-}
+// 定期実行（cron）が付けるラベル。これで定期スナップショットを見分ける
+export const scheduledSnapshotLabel = (date: string) => `${date} 定期`;
+const isScheduledSnapshot = (s: { label?: string | null }) => !!s.label && s.label.endsWith(" 定期");
 
-// スナップショットがどの日の行に入るか。
-// 基本は snapshot_date。その日の朝 9 時より前に撮られたものだけ前日に寄せる。
-// （created_at が snapshot_date と別の日を指す取り込みデータなどは snapshot_date をそのまま信じる）
-export function statDateOf(s: { snapshot_date: string; created_at: string }): string {
-  const t = new Date(s.created_at);
-  if (Number.isNaN(t.getTime())) return s.snapshot_date;
-  const jst = new Date(t.getTime() + JST_OFFSET_MS);
-  const sameDay = jst.toISOString().slice(0, 10) === s.snapshot_date;
-  return sameDay && jst.getUTCHours() < DAY_START_HOUR_JST ? prevDate(s.snapshot_date) : s.snapshot_date;
+// スナップショットを古い順に渡すと、それぞれがどの日の行に入るかを返す関数を作る。
+//   - 定期スナップショット: その snapshot_date の日を開く
+//   - それ以外（手動）    : いま開いている日（直近の定期の日）に入る。その日の定期より前に撮ったものは前日に入ることになる
+//   - まだ定期を1件も見ていないときは snapshot_date の日として扱う
+export function createStatDateAssigner(): (s: {
+  snapshot_date: string;
+  label?: string | null;
+}) => string {
+  let current: string | null = null;
+  return (s) => {
+    if (current === null) {
+      current = s.snapshot_date;
+    } else if (isScheduledSnapshot(s) && s.snapshot_date > current) {
+      current = s.snapshot_date;
+    }
+    return current;
+  };
 }
 
 // スナップショットを古い順に1件ずつ受け取り、日次行を積み上げる逐次版。
@@ -279,6 +287,7 @@ export function createDailyStatsAccumulator(target: StatsTarget): DailyStatsAccu
   let open: ParsedSnapshot | null = null; // その日の最初のスナップショット（1日の始まり）
   let openRaw: RawSnapshot | null = null;
   let latest: RawSnapshot | null = null; // その日の最後のスナップショット（途中経過の終わり）
+  const statDateOfNext = createStatDateAssigner();
 
   const parse = (s: RawSnapshot): ParsedSnapshot => {
     const all = toProjectMap(s.data);
@@ -353,7 +362,7 @@ export function createDailyStatsAccumulator(target: StatsTarget): DailyStatsAccu
   return {
     push(s) {
       if (!s.snapshot_date) return;
-      const date = statDateOf(s);
+      const date = statDateOfNext(s);
       if (currentDate === null || !open) {
         currentDate = date;
         open = parse(s);

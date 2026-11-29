@@ -53,7 +53,7 @@ export async function backfillDailyStats(
   for (let offset = 0; ; offset += FETCH_CHUNK) {
     const { data, error } = await supabase
       .from("snapshots")
-      .select("snapshot_date, created_at, data")
+      .select("snapshot_date, created_at, label, data")
       .order("snapshot_date", { ascending: true })
       .order("created_at", { ascending: true })
       .range(offset, offset + FETCH_CHUNK - 1);
