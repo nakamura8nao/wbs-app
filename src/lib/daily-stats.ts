@@ -41,17 +41,17 @@ export type DecreaseItem = {
 export type StatusFlow = { increase: number; decrease: number };
 
 export type DayStat = {
-  date: string; // YYYY-MM-DD（同日に複数あれば最終スナップショット）
-  total: number; // その日終わりの残数
+  date: string; // YYYY-MM-DD。朝 9 時〜翌朝 9 時を1日とする（statDateOf）
+  total: number; // その日終わり（翌朝 9 時。最新の日は最後のスナップショット時点）の残数
   // 残数のステータス別内訳（例: {"未着手": 5, "要求定義": 3, ...}）。合計は total に一致する。
   // どのステータスを表に出すかはビュー側で選ぶ（HIGHLIGHT_STATUSES）。
   statusCounts: Record<string, number>;
-  // ステータス別の増減（前日比）。「未着手が何件増えて何件減ったか」を出すために持つ。
+  // ステータス別の増減（その日の始まり→終わり）。「未着手が何件増えて何件減ったか」を出すために持つ。
   //   increase: その日 status=X として残数に入った件数（新規流入 + 他ステータスから X になった）
   //   decrease: その日 status=X から抜けた件数（残数から出た + X から他ステータスへ進んだ）
   // 残数全体の increase/decrease と違い、ステータス間の移動も両側に数える。基準日は空。
   statusFlows: Record<string, StatusFlow>;
-  isBaseline: boolean; // 最初のスナップショット。前日がないため増減は算出不可
+  isBaseline: boolean; // 旧集計の名残（最初の日の印）。今の集計では常に false
   increase: number;
   decrease: number;
   breakdown: {
@@ -232,24 +232,56 @@ function toProjectMap(data: unknown): Map<string, SnapProject> {
   return map;
 }
 
-// スナップショットを日付順に1件ずつ受け取り、日次行を積み上げる逐次版。
+// ---- 1日の区切り ----
+// 1日は「朝 9 時（日本時間）の定期スナップショット」で区切る。
+//   - D 日の行 = D 日の最初のスナップショット（朝 9 時）から、次の日の最初のスナップショット（翌朝 9 時）までの変化
+//   - 朝 9 時より前に入れた変更は、前日の行に入る（月曜 9 時までの完了は前の週に入る）
+//   - 最新の日の行は途中経過。その日の最初から、その日の最後のスナップショットまでの変化（手動更新のたびに伸びる）
+const DAY_START_HOUR_JST = 9;
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+function prevDate(date: string): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+// スナップショットがどの日の行に入るか。
+// 基本は snapshot_date。その日の朝 9 時より前に撮られたものだけ前日に寄せる。
+// （created_at が snapshot_date と別の日を指す取り込みデータなどは snapshot_date をそのまま信じる）
+export function statDateOf(s: { snapshot_date: string; created_at: string }): string {
+  const t = new Date(s.created_at);
+  if (Number.isNaN(t.getTime())) return s.snapshot_date;
+  const jst = new Date(t.getTime() + JST_OFFSET_MS);
+  const sameDay = jst.toISOString().slice(0, 10) === s.snapshot_date;
+  return sameDay && jst.getUTCHours() < DAY_START_HOUR_JST ? prevDate(s.snapshot_date) : s.snapshot_date;
+}
+
+// スナップショットを古い順に1件ずつ受け取り、日次行を積み上げる逐次版。
 // バックフィルで全スナップショットを一度にメモリへ載せないために使う。
-//   - push は snapshot_date の昇順で呼ぶこと（同じ日付の中の順序は問わない。created_at が最新のものを採用）
-//   - drain で確定済みの行を取り出す（取り出した行は捨てる）。finish で最後の日を確定する
+//   - push は snapshot_date・created_at の昇順で呼ぶこと
+//   - drain で確定済みの行を取り出す（取り出した行は捨てる）。finish で最後の日（途中経過）を確定する
 export type DailyStatsAccumulator = {
   push: (s: RawSnapshot) => void;
   finish: () => void;
   drain: () => DayStat[];
 };
 
+type ParsedSnapshot = {
+  all: Map<string, SnapProject>;
+  pop: Set<string>;
+  statusCounts: Record<string, number>;
+};
+
 export function createDailyStatsAccumulator(target: StatsTarget): DailyStatsAccumulator {
   const rows: DayStat[] = [];
-  let prevAll: Map<string, SnapProject> | null = null;
-  let prevPop: Set<string> | null = null;
-  let pending: RawSnapshot | null = null; // まだ確定していない日の最終スナップショット
+  let currentDate: string | null = null; // 積み上げ中の日
+  let open: ParsedSnapshot | null = null; // その日の最初のスナップショット（1日の始まり）
+  let openRaw: RawSnapshot | null = null;
+  let latest: RawSnapshot | null = null; // その日の最後のスナップショット（途中経過の終わり）
 
-  const finalizeDay = (day: RawSnapshot) => {
-    const all = toProjectMap(day.data);
+  const parse = (s: RawSnapshot): ParsedSnapshot => {
+    const all = toProjectMap(s.data);
     const pop = new Set<string>();
     const statusCounts: Record<string, number> = {};
     for (const [id, p] of all) {
@@ -258,96 +290,100 @@ export function createDailyStatsAccumulator(target: StatsTarget): DailyStatsAccu
       const st = p.status ?? "(不明)";
       statusCounts[st] = (statusCounts[st] ?? 0) + 1;
     }
+    return { all, pop, statusCounts };
+  };
 
-    if (!prevAll || !prevPop) {
-      rows.push({
-        date: day.snapshot_date,
-        total: pop.size,
-        statusCounts,
-        statusFlows: {},
-        isBaseline: true,
-        increase: 0,
-        decrease: 0,
-        breakdown: { published: 0, movedOut: 0, deleted: 0 },
-        increasedItems: [],
-        decreasedItems: [],
-      });
-    } else {
-      const increasedItems: IncreaseItem[] = [];
-      for (const id of pop) {
-        if (prevPop.has(id)) continue;
-        const p = all.get(id)!;
-        increasedItems.push({
-          id,
-          title: p.title ?? "(無題)",
-          kind: prevAll.has(id) ? "inflow" : "new",
-        });
-      }
-
-      const decreasedItems: DecreaseItem[] = [];
-      const breakdown = { published: 0, movedOut: 0, deleted: 0 };
-      for (const id of prevPop) {
-        if (pop.has(id)) continue;
-        const c = all.get(id);
-        let reason: DecreaseReason;
-        if (!c) reason = "deleted";
-        else if (target.isMovedOut(c)) reason = "movedOut";
-        else reason = "published"; // 置き場所はそのままで status=完了 になった
-        breakdown[reason] += 1;
-        decreasedItems.push({
-          id,
-          title: c?.title ?? prevAll.get(id)?.title ?? "(無題)",
-          reason,
-        });
-      }
-
-      // ステータス別の増減。前日・当日それぞれの「残数内でのステータス」を比べ、
-      // 変わっていれば前日側を decrease、当日側を increase に数える（残数外は null 扱い）。
-      const statusFlows: Record<string, StatusFlow> = {};
-      const flowOf = (st: string) =>
-        (statusFlows[st] ??= { increase: 0, decrease: 0 });
-      for (const id of new Set([...prevPop, ...pop])) {
-        const prevSt = prevPop.has(id) ? (prevAll.get(id)?.status ?? "(不明)") : null;
-        const curSt = pop.has(id) ? (all.get(id)?.status ?? "(不明)") : null;
-        if (prevSt === curSt) continue;
-        if (prevSt !== null) flowOf(prevSt).decrease += 1;
-        if (curSt !== null) flowOf(curSt).increase += 1;
-      }
-
-      rows.push({
-        date: day.snapshot_date,
-        total: pop.size,
-        statusCounts,
-        statusFlows,
-        isBaseline: false,
-        increase: increasedItems.length,
-        decrease: decreasedItems.length,
-        breakdown,
-        increasedItems,
-        decreasedItems,
+  // date の行を「from（その日の始まり）→ to（その日の終わり）」の差で作る
+  const emit = (date: string, from: ParsedSnapshot, to: ParsedSnapshot) => {
+    const increasedItems: IncreaseItem[] = [];
+    for (const id of to.pop) {
+      if (from.pop.has(id)) continue;
+      const p = to.all.get(id)!;
+      increasedItems.push({
+        id,
+        title: p.title ?? "(無題)",
+        kind: from.all.has(id) ? "inflow" : "new",
       });
     }
 
-    prevAll = all;
-    prevPop = pop;
-  
+    const decreasedItems: DecreaseItem[] = [];
+    const breakdown = { published: 0, movedOut: 0, deleted: 0 };
+    for (const id of from.pop) {
+      if (to.pop.has(id)) continue;
+      const c = to.all.get(id);
+      let reason: DecreaseReason;
+      if (!c) reason = "deleted";
+      else if (target.isMovedOut(c)) reason = "movedOut";
+      else reason = "published"; // 置き場所はそのままで status=完了 になった
+      breakdown[reason] += 1;
+      decreasedItems.push({
+        id,
+        title: c?.title ?? from.all.get(id)?.title ?? "(無題)",
+        reason,
+      });
+    }
+
+    // ステータス別の増減。始まり・終わりそれぞれの「残数内でのステータス」を比べ、
+    // 変わっていれば始まり側を decrease、終わり側を increase に数える（残数外は null 扱い）。
+    const statusFlows: Record<string, StatusFlow> = {};
+    const flowOf = (st: string) =>
+      (statusFlows[st] ??= { increase: 0, decrease: 0 });
+    for (const id of new Set([...from.pop, ...to.pop])) {
+      const fromSt = from.pop.has(id) ? (from.all.get(id)?.status ?? "(不明)") : null;
+      const toSt = to.pop.has(id) ? (to.all.get(id)?.status ?? "(不明)") : null;
+      if (fromSt === toSt) continue;
+      if (fromSt !== null) flowOf(fromSt).decrease += 1;
+      if (toSt !== null) flowOf(toSt).increase += 1;
+    }
+
+    rows.push({
+      date,
+      total: to.pop.size,
+      statusCounts: to.statusCounts,
+      statusFlows,
+      isBaseline: false,
+      increase: increasedItems.length,
+      decrease: decreasedItems.length,
+      breakdown,
+      increasedItems,
+      decreasedItems,
+    });
   };
 
   return {
     push(s) {
       if (!s.snapshot_date) return;
-      if (pending && s.snapshot_date !== pending.snapshot_date) {
-        if (s.snapshot_date < pending.snapshot_date) {
-          throw new Error("snapshots must be pushed in snapshot_date ascending order");
-        }
-        finalizeDay(pending);
-        pending = null;
+      const date = statDateOf(s);
+      if (currentDate === null || !open) {
+        currentDate = date;
+        open = parse(s);
+        openRaw = s;
+        latest = s;
+        return;
       }
-      if (!pending || s.created_at > pending.created_at) pending = s;
+      if (date < currentDate) {
+        throw new Error("snapshots must be pushed in ascending order");
+      }
+      if (date === currentDate) {
+        if (!latest || s.created_at >= latest.created_at) latest = s;
+        return;
+      }
+      // 次の日の最初のスナップショットが来た = 前の日がここで終わる
+      const next = parse(s);
+      emit(currentDate, open, next);
+      currentDate = date;
+      open = next;
+      openRaw = s;
+      latest = s;
     },
     finish() {
-      if (pending) finalizeDay(pending);
-      pending = null;
+      if (currentDate !== null && open && latest) {
+        emit(currentDate, open, latest === openRaw ? open : parse(latest));
+      }
+      currentDate = null;
+      open = null;
+      openRaw = null;
+      latest = null;
     },
     drain() {
       return rows.splice(0, rows.length);
@@ -360,9 +396,11 @@ export function computeDailyStats(
   target: StatsTarget
 ): DayStat[] {
   const acc = createDailyStatsAccumulator(target);
-  for (const s of [...snapshots].sort((a, b) => a.snapshot_date.localeCompare(b.snapshot_date))) {
-    acc.push(s);
-  }
+  const sorted = [...snapshots].sort(
+    (a, b) =>
+      a.snapshot_date.localeCompare(b.snapshot_date) || a.created_at.localeCompare(b.created_at)
+  );
+  for (const s of sorted) acc.push(s);
   acc.finish();
   return acc.drain();
 }

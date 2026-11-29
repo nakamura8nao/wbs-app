@@ -233,7 +233,7 @@ function SummaryCard({ label, value, accent, sub }: { label: string; value: stri
   );
 }
 
-// 「前日から」の数。基準日や集計の無い日は — を出す。
+// その日（朝 9 時〜翌朝 9 時）の数。集計の無い日は — を出す。
 // 1件以上あればホバー（キーボードではフォーカス）で、どの施策かを吹き出しで出す。
 function DeltaCell({ m, pick, tone }: { m: TrendMetric | null; pick: "published" | "increase"; tone: "good" | "bad" }) {
   if (!m || m.isBaseline) return <td className="px-3 py-2 text-right text-black/25">—</td>;
@@ -266,7 +266,7 @@ function DeltaCell({ m, pick, tone }: { m: TrendMetric | null; pick: "published"
           className="pointer-events-none invisible absolute right-0 top-full z-10 mt-1 w-72 rounded-lg border border-black/10 bg-white p-2 text-left text-xs font-normal normal-nums text-black/80 opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
         >
           <div className="mb-1 text-[11px] text-black/50">
-            {pick === "published" ? "前日から完了した施策" : "前日から増えた施策"}
+            {pick === "published" ? "この日に完了した施策" : "この日に増えた施策"}
           </div>
           <ul className="max-h-56 space-y-1 overflow-y-auto">
             {items.map((it, i) => (
@@ -461,14 +461,14 @@ export function TrendsView({
         <div className="flex items-center gap-2">
           <TrendingUp size={16} className="text-sky-400" />
           <h2 className="text-sm font-medium text-white">推移</h2>
-          <span className="text-xs text-white/40">毎朝 9 時（手動で更新した日はその時点）の件数と、前日からの完了・増加</span>
+          <span className="text-xs text-white/40">1 日は朝 9 時で区切る（9 時までの変更は前日分）。今日の行は 9 時からの途中経過</span>
         </div>
         <div className="ml-auto flex items-center gap-2">
           {refreshError && <span className="text-xs text-rose-300">{refreshError}</span>}
           <button
             onClick={refreshNow}
             disabled={refreshing}
-            title="今の施策の状態でスナップショットを撮り、今日の行を更新する"
+            title="今の施策の状態でスナップショットを撮り、今日の行（朝 9 時より前は前日の行）を更新する"
             className="flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-white/15 bg-white/10 px-2.5 text-xs text-white/80 transition-colors hover:bg-white/15 disabled:opacity-50"
           >
             {refreshing ? <Loader2 size={13} className="animate-spin" /> : <RefreshCw size={13} />}
@@ -496,14 +496,14 @@ export function TrendsView({
           <div className="rounded-xl border border-black/5 bg-white p-4">
             <div className="mb-2 flex flex-wrap items-baseline gap-x-3 text-xs">
               <span className="font-medium text-black/60">未完了数の推移（週次・月曜始まり）</span>
-              <span className="text-[11px] text-black/40">各週の最後のスナップショット時点の件数。最新の週は集計途中</span>
+              <span className="text-[11px] text-black/40">各週の終わり（翌月曜の朝 9 時）時点の件数。最新の週は集計途中</span>
             </div>
             <RemainingChart weeks={weeks} />
           </div>
           <div className="rounded-xl border border-black/5 bg-white p-4">
             <div className="mb-2 flex flex-wrap items-baseline gap-x-3 text-xs">
               <span className="font-medium text-black/60">週別の完了数（月曜始まり）</span>
-              <span className="text-[11px] text-black/40">週内の「前日から完了した数」の合計。最新の週は集計途中（薄い棒）</span>
+              <span className="text-[11px] text-black/40">週内に完了した数の合計。月曜の朝 9 時までの完了は前の週に入る。最新の週は集計途中（薄い棒）</span>
             </div>
             <CompletedChart weeks={weeks} />
           </div>
@@ -519,11 +519,11 @@ export function TrendsView({
                 </tr>
                 <tr className={thead}>
                   <th className="w-24 border-l border-black/5 px-3 pb-2 text-right">未完了案件数</th>
-                  <th className="w-28 px-3 pb-2 text-right font-normal">前日から完了した数</th>
-                  <th className="w-28 px-3 pb-2 text-right font-normal">前日から増えた数</th>
+                  <th className="w-28 px-3 pb-2 text-right font-normal">完了した数</th>
+                  <th className="w-28 px-3 pb-2 text-right font-normal">増えた数</th>
                   <th className="w-24 border-l border-black/5 px-3 pb-2 text-right">未完了案件数</th>
-                  <th className="w-28 px-3 pb-2 text-right font-normal">前日から完了した数</th>
-                  <th className="w-28 px-3 pb-2 text-right font-normal">前日から増えた数</th>
+                  <th className="w-28 px-3 pb-2 text-right font-normal">完了した数</th>
+                  <th className="w-28 px-3 pb-2 text-right font-normal">増えた数</th>
                 </tr>
               </thead>
               <tbody>
