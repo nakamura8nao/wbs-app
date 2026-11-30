@@ -353,6 +353,8 @@ function WeekPlanList({
   title,
   dateLabel,
   items,
+  extraItems,
+  extraTitle,
   today,
   accentClass,
   savingIds,
@@ -363,12 +365,51 @@ function WeekPlanList({
   title: string;
   dateLabel: string;
   items: WeekPlanItem[];
+  // 予定には入っていないが、その週に済んだもの（日付は済んだ日）。渡さなければ欄ごと出さない
+  extraItems?: WeekPlanItem[];
+  extraTitle: string; // 完了 / 要求定義完了
   today: string;
   accentClass: string;
   savingIds: ReadonlySet<string>;
   onStatusChange: (id: string, status: string) => void;
 }) {
   const doneCount = items.filter((it) => it.done).length;
+  const row = (it: WeekPlanItem) => {
+    const day = dayInfo(it.date);
+    const overdue = !it.done && it.date < today;
+    return (
+      <li key={it.id} className="flex items-start gap-2 py-1.5">
+        <span className={cn("w-16 shrink-0 tabular-nums", overdue ? "font-medium text-rose-500" : "text-black/55")}>
+          {mmdd(it.date)}
+          <span className="ml-0.5 text-[11px]">({day.weekday})</span>
+        </span>
+        <Link
+          href={`/projects/${it.id}`}
+          className={cn("min-w-0 flex-1 break-words underline-offset-2 hover:underline", it.done ? "text-black/40" : "text-foreground")}
+        >
+          {it.title}
+          {it.tentative && <span className="ml-1 text-[11px] text-black/40">（仮）</span>}
+        </Link>
+        {weekPlanPeople(it, kind) && (
+          <span className="shrink-0 text-[11px] text-black/45" title={kind === "release" ? "ディレクター/エンジニア" : "ディレクター"}>
+            {weekPlanPeople(it, kind)}
+          </span>
+        )}
+        <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
+          {placementShortLabel(it.placement)}
+        </span>
+        <StatusMenu
+          status={it.status}
+          options={it.placement === "ab" ? AB_STATUS_OPTIONS : STATUS_OPTIONS}
+          saving={savingIds.has(it.id)}
+          onChange={(v) => onStatusChange(it.id, v)}
+          className={it.done ? "bg-emerald-50 text-emerald-700" : overdue ? "bg-rose-50 text-rose-600" : "bg-slate-100 text-slate-600"}
+        >
+          {it.done ? `済・${it.status}` : it.status}
+        </StatusMenu>
+      </li>
+    );
+  };
   return (
     <div className="min-w-0 flex-1 p-4">
       <div className="mb-2 flex items-baseline gap-2 text-xs">
@@ -381,44 +422,23 @@ function WeekPlanList({
       {items.length === 0 ? (
         <div className="py-3 text-xs text-black/35">{week}の予定はありません</div>
       ) : (
-        <ul className="divide-y divide-black/5 text-sm">
-          {items.map((it) => {
-            const day = dayInfo(it.date);
-            const overdue = !it.done && it.date < today;
-            return (
-              <li key={it.id} className="flex items-start gap-2 py-1.5">
-                <span className={cn("w-16 shrink-0 tabular-nums", overdue ? "font-medium text-rose-500" : "text-black/55")}>
-                  {mmdd(it.date)}
-                  <span className="ml-0.5 text-[11px]">({day.weekday})</span>
-                </span>
-                <Link
-                  href={`/projects/${it.id}`}
-                  className={cn("min-w-0 flex-1 break-words underline-offset-2 hover:underline", it.done ? "text-black/40" : "text-foreground")}
-                >
-                  {it.title}
-                  {it.tentative && <span className="ml-1 text-[11px] text-black/40">（仮）</span>}
-                </Link>
-                {weekPlanPeople(it, kind) && (
-                  <span className="shrink-0 text-[11px] text-black/45" title={kind === "release" ? "ディレクター/エンジニア" : "ディレクター"}>
-                    {weekPlanPeople(it, kind)}
-                  </span>
-                )}
-                <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
-                  {placementShortLabel(it.placement)}
-                </span>
-                <StatusMenu
-                  status={it.status}
-                  options={it.placement === "ab" ? AB_STATUS_OPTIONS : STATUS_OPTIONS}
-                  saving={savingIds.has(it.id)}
-                  onChange={(v) => onStatusChange(it.id, v)}
-                  className={it.done ? "bg-emerald-50 text-emerald-700" : overdue ? "bg-rose-50 text-rose-600" : "bg-slate-100 text-slate-600"}
-                >
-                  {it.done ? `済・${it.status}` : it.status}
-                </StatusMenu>
-              </li>
-            );
-          })}
-        </ul>
+        <ul className="divide-y divide-black/5 text-sm">{items.map(row)}</ul>
+      )}
+      {extraItems && (
+        <div className="mt-3 border-t border-dashed border-black/10 pt-3">
+          <div className="mb-1 flex flex-wrap items-baseline gap-x-2 text-xs">
+            <span className="font-medium text-black/60">予定外で{week}に{extraTitle}</span>
+            <span className="tabular-nums text-black/50">{extraItems.length}件</span>
+            <span className="text-[11px] text-black/40">
+              {dateLabel}が{week}ではない施策。日付は済んだ日（定期記録・手動更新の時点まで）
+            </span>
+          </div>
+          {extraItems.length === 0 ? (
+            <div className="py-2 text-xs text-black/35">ありません</div>
+          ) : (
+            <ul className="divide-y divide-black/5 text-sm">{extraItems.map(row)}</ul>
+          )}
+        </div>
       )}
     </div>
   );
@@ -545,9 +565,9 @@ export function TrendsView({
         return status === undefined ? it : { ...it, status, done: isWeekPlanDone(kind, status) };
       });
   const weekSections = [
-    { label: "今週", plan: weekPlans.current, note: "今の施策の日付で出す（毎朝の集計ではなく開いた時点）。赤は日付を過ぎて未済。ステータスは押して変更できる" },
-    { label: "先週", plan: weekPlans.prev, note: "赤は済んでいないまま週を越したもの" },
-    { label: "来週", plan: weekPlans.next, note: "" },
+    { label: "今週", plan: weekPlans.current, showExtra: true, note: "今の施策の日付で出す（毎朝の集計ではなく開いた時点）。赤は日付を過ぎて未済。ステータスは押して変更できる" },
+    { label: "先週", plan: weekPlans.prev, showExtra: true, note: "赤は済んでいないまま週を越したもの" },
+    { label: "来週", plan: weekPlans.next, showExtra: false, note: "" },
   ];
   const thead = "border-b border-black/5 text-left text-[11px] font-medium text-black/60";
 
@@ -666,7 +686,7 @@ export function TrendsView({
             )}
           </div>
 
-          {weekSections.map(({ label, plan, note }) => (
+          {weekSections.map(({ label, plan, note, showExtra }) => (
             <div key={label} className="rounded-xl border border-black/5 bg-white">
               <div className="flex flex-wrap items-baseline gap-x-3 border-b border-black/5 px-4 py-2 text-xs">
                 <span className="font-medium text-black/60">
@@ -675,8 +695,8 @@ export function TrendsView({
                 {note && <span className="text-[11px] text-black/40">{note}</span>}
               </div>
               <div className="flex flex-col divide-y divide-black/5 lg:flex-row lg:divide-x lg:divide-y-0">
-                <WeekPlanList week={label} kind="release" title="完了予定" dateLabel="公開目安" items={weekItems(plan.release, "release")} today={plan.today} accentClass="text-sky-700" savingIds={savingIds} onStatusChange={changeStatus} />
-                <WeekPlanList week={label} kind="requirement" title="要求定義完了予定" dateLabel="要求定義期日" items={weekItems(plan.requirement, "requirement")} today={plan.today} accentClass="text-amber-700" savingIds={savingIds} onStatusChange={changeStatus} />
+                <WeekPlanList week={label} kind="release" title="完了予定" dateLabel="公開目安" items={weekItems(plan.release, "release")} extraItems={showExtra ? weekItems(plan.releaseExtra, "release") : undefined} extraTitle="完了" today={plan.today} accentClass="text-sky-700" savingIds={savingIds} onStatusChange={changeStatus} />
+                <WeekPlanList week={label} kind="requirement" title="要求定義完了予定" dateLabel="要求定義期日" items={weekItems(plan.requirement, "requirement")} extraItems={showExtra ? weekItems(plan.requirementExtra, "requirement") : undefined} extraTitle="要求定義完了" today={plan.today} accentClass="text-amber-700" savingIds={savingIds} onStatusChange={changeStatus} />
               </div>
             </div>
           ))}

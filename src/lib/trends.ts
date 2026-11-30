@@ -126,6 +126,9 @@ export type WeekPlan = {
   weekEnd: string; // 日曜
   release: WeekPlanItem[]; // 今週の完了予定
   requirement: WeekPlanItem[]; // 今週の要求定義完了予定
+  // 予定には入っていないが、その週に済んだもの（date は済んだ日）。attachUnplannedDone で埋める
+  releaseExtra: WeekPlanItem[];
+  requirementExtra: WeekPlanItem[];
 };
 
 // 先週・今週・来週の3週ぶん
@@ -199,5 +202,56 @@ export function buildWeekPlan(projects: WeekPlanSource[], today: string, weekOff
       .filter((p) => inWeek(p.requirement_due_date))
       .map((p) => item(p, p.requirement_due_date!, false, isWeekPlanDone("requirement", p.status)))
       .sort(byDate),
+    releaseExtra: [],
+    requirementExtra: [],
   };
+}
+
+// 日次集計の「その日に済んだ施策」。date は集計の日付（1日の区切りは daily-stats.ts の「1日の区切り」）
+export type DoneEvent = { id: string; date: string };
+
+// 予定には入っていないが、その週に済んだ施策を各週に足す。
+//   done     : 日次集計から拾った「済んだ日」（完了＝backlog の published、要求定義完了＝requirement の published）
+//   projects : その施策のいまの状態（名前・担当・ステータス）
+// いまは済んでいないもの（済んだあとで戻したもの）と、削除された施策は出さない。同じ施策が複数日にあれば最後の日。
+export function attachUnplannedDone(
+  plans: WeekPlans,
+  done: Record<WeekPlanKind, DoneEvent[]>,
+  projects: WeekPlanSource[]
+): WeekPlans {
+  const byId = new Map(projects.map((p) => [p.id, p]));
+  const extrasOf = (plan: WeekPlan, kind: WeekPlanKind): WeekPlanItem[] => {
+    const planned = new Set(plan[kind].map((it) => it.id));
+    const lastDate = new Map<string, string>();
+    for (const e of done[kind]) {
+      if (e.date < plan.weekStart || e.date > plan.weekEnd || planned.has(e.id)) continue;
+      const cur = lastDate.get(e.id);
+      if (!cur || e.date > cur) lastDate.set(e.id, e.date);
+    }
+    const items: WeekPlanItem[] = [];
+    for (const [id, date] of lastDate) {
+      const p = byId.get(id);
+      if (!p || !isWeekPlanDone(kind, p.status)) continue;
+      const director = Array.isArray(p.director) ? p.director[0] : p.director;
+      const engineer = Array.isArray(p.engineer) ? p.engineer[0] : p.engineer;
+      items.push({
+        id,
+        title: p.title,
+        date,
+        tentative: false,
+        status: p.status,
+        placement: placementOf(p),
+        director: director?.display_name ?? null,
+        engineer: engineer?.display_name ?? null,
+        done: true,
+      });
+    }
+    return items.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, "ja"));
+  };
+  const withExtras = (plan: WeekPlan): WeekPlan => ({
+    ...plan,
+    releaseExtra: extrasOf(plan, "release"),
+    requirementExtra: extrasOf(plan, "requirement"),
+  });
+  return { prev: withExtras(plans.prev), current: withExtras(plans.current), next: withExtras(plans.next) };
 }
