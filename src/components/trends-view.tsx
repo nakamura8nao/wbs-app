@@ -596,7 +596,7 @@ export function TrendsView({
 
       {summary && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <SummaryCard label={`未完了案件（${scopeLabel}）`} value={summary.backlogTotal === undefined ? "—" : `${summary.backlogTotal}`} accent="text-sky-300" sub="status が完了以外" />
+          <SummaryCard label={`未完了案件（${scopeLabel}）`} value={summary.backlogTotal === undefined ? "—" : `${summary.backlogTotal}`} accent="text-sky-300" sub="完了・ABテスト中 以外" />
           <SummaryCard label="直近1か月の完了" value={`${summary.backlogDone}`} accent="text-emerald-300" sub={summary.period} />
           <SummaryCard label={`要求定義未完了（${scopeLabel}）`} value={summary.requirementTotal === undefined ? "—" : `${summary.requirementTotal}`} accent="text-amber-300" sub="未着手・調査・要求定義" />
           <SummaryCard label="直近1か月の要求定義完了" value={`${summary.requirementDone}`} accent="text-emerald-300" sub={summary.period} />

@@ -135,7 +135,7 @@ export const VIEW_CONFIGS: Record<StatsTargetKey, ViewConfig> = {
     statusSeries: BACKLOG_STATUS_SERIES,
     totalLabel: "現在の残数（未完了）",
     totalColumnLabel: "残数",
-    totalSub: "status が完了以外の全案件",
+    totalSub: "完了・ABテスト中 以外の全案件",
     totalAccent: "text-sky-300",
     totalCellClass: "text-sky-600",
     rowHoverClass: "hover:bg-sky-50/60",
