@@ -5,7 +5,7 @@
 // グラフとサマリーは数字だけの軽い行を全期間読む。
 
 import type { DailyStatRow, IncreaseKind, StatsScope } from "@/lib/daily-stats";
-import { isPastRequirement, STATS_SCOPES } from "@/lib/daily-stats";
+import { isPastRequirement, isReleased, STATS_SCOPES } from "@/lib/daily-stats";
 import { placementOf, type Placement } from "@/lib/constants";
 import { addDays, weekStartOf } from "@/lib/weeks";
 
@@ -147,7 +147,7 @@ export function todayJst(now: Date = new Date()): string {
   return new Date(now.getTime() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
 }
 
-// 予定が済んだかどうか。完了予定＝ステータスが完了、要求定義完了予定＝要求定義より先へ進んだ。
+// 予定が済んだかどうか。完了予定＝ステータスが完了か ABテスト中（isReleased）、要求定義完了予定＝要求定義より先へ進んだ。
 // 画面でステータスを変えた直後の付け直しにも使う
 export type WeekPlanKind = "release" | "requirement";
 
@@ -164,7 +164,7 @@ export function weekPlanPeople(
 }
 
 export function isWeekPlanDone(kind: WeekPlanKind, status: string): boolean {
-  return kind === "release" ? status === "完了" : isPastRequirement(status);
+  return kind === "release" ? isReleased(status) : isPastRequirement(status);
 }
 
 // weekOffset: 0＝今週、-1＝先週、1＝来週

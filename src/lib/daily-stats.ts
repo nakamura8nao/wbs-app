@@ -5,7 +5,8 @@
 //   - improvement : 置き場所が改善（track=improvement でプチ改善/ABテストのフラグなし）かつ status != 完了
 //   - requirement : status が要求定義以前（未着手/調査/要求定義）＝要求定義が未完了。
 //                   置き場所で絞った集計（scope = all / investment / improvement / petit）を同じ表に持つ
-//   - backlog     : status != 完了 の全案件（ABテスト中も含む）。requirement と同じく scope で絞った集計を持つ
+//   - backlog     : まだ出していない全案件（status が 完了・ABテスト中 以外）。requirement と同じく scope で絞った集計を持つ
+//                   ABテスト中は「もう出した」ので完了と同じ扱い（isReleased）。ABテスト中になった日に published に入る
 //
 // 前日→当日でこの母数から抜けた施策を「減少」とし、内訳を判定する:
 //   - published : 置き場所は変わらず status が「完了」になった（＝消化完了・公開ずみ）
@@ -133,6 +134,12 @@ export function isPastRequirement(status: string | undefined): boolean {
   return statusIndex(status) > REQUIREMENT_INDEX;
 }
 
+// 推移ページ（全案件の集計・週の予定）での「完了」。ABテスト中は公開して効果を測っている状態なので、完了と同じに数える。
+// ABテスト中 → 完了 と進んでも、完了は ABテスト中になった日の1回だけ数えることになる。
+export function isReleased(status: string | undefined): boolean {
+  return status === "完了" || status === AB_TEST_STATUS;
+}
+
 // 要求定義・全案件の集計を置き場所で絞るときの区分。all は置き場所を問わない（ABテストも含む）。
 export type StatsScope = "all" | "investment" | "improvement" | "petit";
 export type RequirementScope = StatsScope;
@@ -148,15 +155,15 @@ export const REQUIREMENT_SCOPES = STATS_SCOPES;
 const inScope = (p: SnapProject, scope: StatsScope) =>
   scope === "all" || placementOfSnap(p) === scope;
 
-// 全案件（status != 完了）の集計。改善／プチ改善スコープは improvement_daily_stats / petit_daily_stats と
+// 全案件（まだ出していない＝完了・ABテスト中 以外）の集計。改善／プチ改善スコープは improvement_daily_stats / petit_daily_stats と
 // 同じ数になるが、推移ページが1表で読めるように backlog_daily_stats にも持つ。
 function backlogTarget(scope: StatsScope): StatsTarget {
   return {
     key: "backlog",
     table: "backlog_daily_stats",
     scope,
-    isInPopulation: (p) => p.status !== "完了" && inScope(p, scope),
-    // scope の置き場所から出て行った＝movedOut。置き場所そのままで完了＝published
+    isInPopulation: (p) => !isReleased(p.status) && inScope(p, scope),
+    // scope の置き場所から出て行った＝movedOut。置き場所そのままで完了（ABテスト中を含む）＝published
     isMovedOut: (p) => !inScope(p, scope),
   };
 }
