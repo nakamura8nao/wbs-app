@@ -30,7 +30,7 @@ export async function GET(request: Request) {
   let phasesQuery = supabase.from("phases").select("*").order("sort_order");
   if (since) phasesQuery = phasesQuery.gte("updated_at", since);
 
-  const [membersRes, projectsRes, phasesRes, depsRes] = await Promise.all([
+  const [membersRes, projectsRes, phasesRes, depsRes, programsRes] = await Promise.all([
     supabase
       .from("members")
       .select("id, user_id, display_name, role")
@@ -38,9 +38,14 @@ export async function GET(request: Request) {
     projectsQuery,
     phasesQuery,
     supabase.from("phase_dependencies").select("*"),
+    // 投資トラックの塊。projects.investment_program_id を名前に引くために返す
+    supabase
+      .from("investment_programs")
+      .select("id, name, goal, target_period, sort_order")
+      .order("sort_order"),
   ]);
 
-  for (const r of [membersRes, projectsRes, phasesRes, depsRes]) {
+  for (const r of [membersRes, projectsRes, phasesRes, depsRes, programsRes]) {
     if (r.error) {
       return NextResponse.json(
         { error: "supabase query failed", detail: r.error.message },
@@ -65,5 +70,6 @@ export async function GET(request: Request) {
     projects: projectsRes.data ?? [],
     phases,
     phase_dependencies: depsRes.data ?? [],
+    investment_programs: programsRes.data ?? [],
   });
 }
