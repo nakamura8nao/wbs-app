@@ -241,7 +241,7 @@ export function TokensClient({ initialTokens }: { initialTokens: TokenRow[] }) {
                     <code>?since=YYYY-MM-DD</code>
                   </td>
                   <td className="py-2 text-white/80">
-                    members / projects / phases / phase_dependencies を一括取得（ローデータ）。
+                    members / projects / phases / phase_dependencies / investment_programs を一括取得（ローデータ）。
                     集計は呼び出し側で行う想定。
                   </td>
                 </tr>
