@@ -15,6 +15,10 @@
 //                 requirement では「選択肢に無いステータスになった」（通常は起きない）
 //   - deleted   : レコードごと削除された
 // 母数に新しく入った施策を「増加」とし、new（新規作成）/ inflow（既存からの流入）を区別する。
+//
+// 即日完了: その日のうちに新規作成して完了まで進めた施策は、始まりにも終わりにも母数にいないので
+// 上の差分では拾えない。「始まりには無く、終わりには完了ずみの状態（isPublishedState）で在る」施策を
+// 増加（new）1・減少（published）1 として両方に数える。残数（total）は変わらない。
 
 import {
   AB_TEST_STATUS,
@@ -42,7 +46,7 @@ export type DecreaseItem = {
 export type StatusFlow = { increase: number; decrease: number };
 
 export type DayStat = {
-  date: string; // YYYY-MM-DD。定期スナップショット（10:30）〜翌日の定期までを1日とする
+  date: string; // YYYY-MM-DD。定期スナップショット（10:20）〜翌日の定期までを1日とする
   total: number; // その日終わり（翌日の定期スナップショット。最新の日は最後のスナップショット時点）の残数
   // 残数のステータス別内訳（例: {"未着手": 5, "要求定義": 3, ...}）。合計は total に一致する。
   // どのステータスを表に出すかはビュー側で選ぶ（HIGHLIGHT_STATUSES）。
@@ -101,6 +105,9 @@ export type StatsTarget = {
   // 母集団から抜けたが削除はされていない施策について、置き場所が変わって出て行ったか。
   // false なら置き場所はそのままで status=完了 になった（published）とみなす。
   isMovedOut: (p: SnapProject) => boolean;
+  // この母数を「完了して」抜けたあとの状態か（置き場所はそのままで、published と数える側のステータス）。
+  // その日に新規作成してすぐ完了にした施策（即日完了）を拾うのに使う。
+  isPublishedState: (p: SnapProject) => boolean;
 };
 
 // スナップショットの施策から置き場所を求める。
@@ -165,6 +172,7 @@ function backlogTarget(scope: StatsScope): StatsTarget {
     isInPopulation: (p) => !isReleased(p.status) && inScope(p, scope),
     // scope の置き場所から出て行った＝movedOut。置き場所そのままで完了（ABテスト中を含む）＝published
     isMovedOut: (p) => !inScope(p, scope),
+    isPublishedState: (p) => isReleased(p.status) && inScope(p, scope),
   };
 }
 
@@ -186,6 +194,7 @@ function requirementTarget(scope: RequirementScope): StatsTarget {
     // 要求定義より後ろへ進んだ＝published（要求定義完了）。それ以外で母数から抜けた＝movedOut
     // （選択肢外のステータス、または scope の置き場所から別タブへ移った）
     isMovedOut: (p) => !isPastRequirement(p.status),
+    isPublishedState: (p) => isPastRequirement(p.status) && inScope(p, scope),
   };
 }
 
@@ -202,6 +211,7 @@ export const STATS_TARGETS: Record<StatsTargetKey, StatsTarget> = {
     table: "petit_daily_stats",
     isInPopulation: (p) => p.is_petit_improvement === true && p.status !== "完了",
     isMovedOut: (p) => p.is_petit_improvement !== true,
+    isPublishedState: (p) => p.is_petit_improvement === true && p.status === "完了",
   },
   improvement: {
     key: "improvement",
@@ -209,6 +219,7 @@ export const STATS_TARGETS: Record<StatsTargetKey, StatsTarget> = {
     isInPopulation: (p) =>
       placementOfSnap(p) === "improvement" && p.status !== "完了",
     isMovedOut: (p) => placementOfSnap(p) !== "improvement",
+    isPublishedState: (p) => placementOfSnap(p) === "improvement" && p.status === "完了",
   },
   requirement: REQUIREMENT_TARGETS.all,
   backlog: BACKLOG_TARGETS.all,
@@ -241,13 +252,13 @@ function toProjectMap(data: unknown): Map<string, SnapProject> {
 }
 
 // ---- 1日の区切り ----
-// 1日は「毎朝 10:30（日本時間）の定期スナップショット」で区切る。
+// 1日は「毎朝 10:20（日本時間）の定期スナップショット」で区切る。
 //   - D 日の行 = D 日の定期スナップショットから、次の日の定期スナップショットまでの変化
-//   - 定期スナップショットより前に入れた変更は、前日の行に入る（月曜 10:30 までの完了は前の週に入る）
+//   - 定期スナップショットより前に入れた変更は、前日の行に入る（月曜 10:20 までの完了は前の週に入る）
 //   - 最新の日の行は途中経過。その日の定期から、その日の最後のスナップショットまでの変化（手動更新のたびに伸びる）
 // 区切りは時刻ではなく「定期スナップショットそのもの」で決める。定期実行は数分〜数十分ずれることがあり、
 // 実行時刻は途中で変わっている（2026-11 までは 9:00）ので、時計で切ると過去分や遅れた日がずれるため。
-export const DAY_BOUNDARY_LABEL = "10:30";
+export const DAY_BOUNDARY_LABEL = "10:20";
 
 // 定期実行（cron）が付けるラベル。これで定期スナップショットを見分ける
 export const scheduledSnapshotLabel = (date: string) => `${date} 定期`;
@@ -337,6 +348,18 @@ export function createDailyStatsAccumulator(target: StatsTarget): DailyStatsAccu
         title: c?.title ?? from.all.get(id)?.title ?? "(無題)",
         reason,
       });
+    }
+
+    // 即日完了: 始まりには無く（＝その日に新規作成）、終わりには完了ずみの状態で在る施策。
+    // 母数を通り抜けたものとして、増加（新規）と減少（完了）の両方に数える。
+    // 途中のステータスは分からないので、ステータス別の増減（statusFlows）には入れない。
+    for (const [id, p] of to.all) {
+      if (from.all.has(id) || to.pop.has(id)) continue;
+      if (!target.isPublishedState(p)) continue;
+      const title = p.title ?? "(無題)";
+      increasedItems.push({ id, title, kind: "new" });
+      breakdown.published += 1;
+      decreasedItems.push({ id, title, reason: "published" });
     }
 
     // ステータス別の増減。始まり・終わりそれぞれの「残数内でのステータス」を比べ、

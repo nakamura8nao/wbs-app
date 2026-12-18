@@ -238,7 +238,7 @@ function SummaryCard({ label, value, accent, sub }: { label: string; value: stri
   );
 }
 
-// その日（10:30 の定期スナップショット〜翌日の定期）の数。集計の無い日は — を出す。
+// その日（10:20 の定期スナップショット〜翌日の定期）の数。集計の無い日は — を出す。
 // 1件以上あればホバー（キーボードではフォーカス）で、どの施策かを吹き出しで出す。
 function DeltaCell({ m, pick, tone }: { m: TrendMetric | null; pick: "published" | "increase"; tone: "good" | "bad" }) {
   if (!m || m.isBaseline) return <td className="px-3 py-2 text-right text-black/25">—</td>;
